@@ -1,0 +1,108 @@
+/*
+ * Full Calibrated IMU Code for Arduino Nano 33 BLE
+ * Sensor: LSM9DS1
+ * Calibration: Advanced Method with Offset + Slope
+ */
+
+#include <Arduino_LSM9DS1.h>
+#include <MadgwickAHRS.h>
+
+// Initialize the Madgwick Filter
+Madgwick filter;
+
+// ==========================================
+// ====== FINAL CALIBRATION VALUES ==========
+// ==========================================
+
+// 1. GYROSCOPE OFFSETS (Precise zero-rate error correction)
+float offset_gx = 1.26;
+float offset_gy = 0.65;
+float offset_gz = 1.59;
+
+// 2. ACCELEROMETER CALIBRATION - ADVANCED METHOD (Offset + Slope)
+// From your DIY calibration output:
+float accel_offset_x = -0.015127;
+float accel_offset_y = -0.022152;
+float accel_offset_z = -0.052882;
+
+float accel_slope_x = 0.997415;
+float accel_slope_y = 0.991539;
+float accel_slope_z = 1.000259;
+
+// 3. MAGNETOMETER CALIBRATION
+// Hard Iron Offsets
+float mag_off_x = 26.09;
+float mag_off_y = 13.37;
+float mag_off_z = 4.03;
+
+// Soft Iron Slopes
+float mag_slope_x = 1.20;
+float mag_slope_y = 0.89;
+float mag_slope_z = 0.96;
+
+// ==========================================
+
+void setup() {
+  Serial.begin(9600);
+
+  if (!IMU.begin()) {
+    Serial.println("Failed to initialize IMU!");
+    while (1);
+  }
+
+  // IMPORTANT: Set the same FS and ODR as used during accelerometer calibration
+  IMU.setAccelFS(3);    // ±8g (MUST match your calibration)
+  IMU.setAccelODR(5);   // 476Hz (MUST match your calibration)
+
+  // Initialize the Madgwick Filter
+  filter.begin(20);  // 20Hz to match 50ms delay
+  
+  Serial.println("IMU Initialized with Advanced Calibration!");
+}
+
+void loop() {
+  float ax, ay, az;
+  float gx, gy, gz;
+  float mx, my, mz;
+  float roll, pitch, yaw;
+
+  if (IMU.accelerationAvailable() && IMU.gyroscopeAvailable() && IMU.magneticFieldAvailable()) {
+    IMU.readAcceleration(ax, ay, az);
+    IMU.readGyroscope(gx, gy, gz);
+    IMU.readMagneticField(mx, my, mz);
+
+    // --- 1. Apply ADVANCED Accelerometer Calibration (Offset + Slope) ---
+    // Formula: corrected = (raw - offset) / slope
+    ax = (ax - accel_offset_x) / accel_slope_x;
+    ay = (ay - accel_offset_y) / accel_slope_y;
+    az = (az - accel_offset_z) / accel_slope_z;
+    
+    // --- 2. Apply Gyroscope Calibration ---
+    // IMPORTANT: Use SUBTRACTION for offsets
+    gx -= offset_gx;
+    gy -= offset_gy;
+    gz -= offset_gz;
+
+    // --- 3. Apply Magnetometer Calibration (Hard Iron + Soft Iron) ---
+    mx = (mx - mag_off_x) * mag_slope_x;
+    my = (my - mag_off_y) * mag_slope_y;
+    mz = (mz - mag_off_z) * mag_slope_z;
+
+    // --- 4. Update the Sensor Fusion Filter ---
+    filter.update(gx, gy, gz, ax, ay, az, mx, my, mz);
+
+    // --- 5. Retrieve Orientation Angles ---
+    roll = filter.getRoll();
+    pitch = filter.getPitch();
+    yaw = filter.getYaw();
+
+    // --- 6. Output to Serial ---
+    Serial.print(yaw);
+    Serial.print(" ");
+    Serial.print(pitch);
+    Serial.print(" ");
+    Serial.println(roll);
+  }
+  
+  delay(50);
+}

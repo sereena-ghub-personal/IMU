@@ -1,0 +1,325 @@
+/*
+ * Complete IMU System with Calibration and Orientation Tracking
+ * Arduino Nano 33 BLE - LSM9DS1 Sensor
+ * 
+ * FIRST RUN: Calibrate sensors (Option 4 recommended)
+ * SUBSEQUENT RUNS: Comment out calibration and use stored values
+ */
+
+#include <Arduino_LSM9DS1.h>
+#include <MadgwickAHRS.h>
+
+// Initialize Madgwick filter
+Madgwick filter;
+
+// ==========================================
+// CALIBRATION VALUES - UPDATE AFTER CALIBRATION
+// ==========================================
+
+// Gyroscope offsets (zero-rate bias)
+float gyro_offset_x = 0.0;
+float gyro_offset_y = 0.0;
+float gyro_offset_z = 0.0;
+
+// Accelerometer offsets (gravity correction)
+float accel_offset_x = 0.0;
+float accel_offset_y = 0.0;
+float accel_offset_z = 0.0;
+
+// Magnetometer hard iron offsets
+float mag_offset_x = 0.0;
+float mag_offset_y = 0.0;
+float mag_offset_z = 0.0;
+
+// Magnetometer soft iron scale factors
+float mag_scale_x = 1.0;
+float mag_scale_y = 1.0;
+float mag_scale_z = 1.0;
+
+// ==========================================
+// CALIBRATION SETTINGS
+// ==========================================
+
+const int CALIBRATION_SAMPLES = 500;
+bool isCalibrated = false;
+bool skipCalibration = false;  // Set to TRUE to skip calibration menu
+
+// ==========================================
+
+void setup() {
+  Serial.begin(9600);
+  while (!Serial);
+  
+  if (!IMU.begin()) {
+    Serial.println("Failed to initialize IMU!");
+    while (1);
+  }
+  
+  Serial.println("IMU Initialized Successfully!");
+  
+  // Initialize Madgwick filter (20Hz = 50ms loop delay)
+  filter.begin(20);
+  
+  // Show calibration menu (unless skipped)
+  if (!skipCalibration) {
+    showCalibrationMenu();
+  } else {
+    Serial.println("\n=== Calibration Skipped ===");
+    Serial.println("Using stored calibration values");
+    isCalibrated = true;
+    startDataStream();
+  }
+}
+
+void loop() {
+  // Handle calibration menu
+  if (!isCalibrated && Serial.available() > 0) {
+    char choice = Serial.read();
+    
+    switch(choice) {
+      case '1':
+        calibrateGyroscope();
+        isCalibrated = true;
+        break;
+      case '2':
+        calibrateAccelerometer();
+        isCalibrated = true;
+        break;
+      case '3':
+        calibrateMagnetometer();
+        isCalibrated = true;
+        break;
+      case '4':
+        Serial.println("\n=== FULL CALIBRATION SEQUENCE ===\n");
+        calibrateGyroscope();
+        delay(1000);
+        calibrateAccelerometer();
+        delay(1000);
+        calibrateMagnetometer();
+        isCalibrated = true;
+        break;
+      case '5':
+        Serial.println("Skipping calibration...");
+        isCalibrated = true;
+        break;
+      default:
+        break;
+    }
+    
+    if (isCalibrated) {
+      startDataStream();
+    }
+  }
+  
+  // Normal operation - output orientation data
+  if (isCalibrated) {
+    float ax, ay, az;
+    float gx, gy, gz;
+    float mx, my, mz;
+    
+    // Read all sensors
+    if (IMU.accelerationAvailable() && 
+        IMU.gyroscopeAvailable() && 
+        IMU.magneticFieldAvailable()) {
+      
+      IMU.readAcceleration(ax, ay, az);
+      IMU.readGyroscope(gx, gy, gz);
+      IMU.readMagneticField(mx, my, mz);
+      
+      // Apply accelerometer calibration
+      ax -= accel_offset_x;
+      ay -= accel_offset_y;
+      az -= accel_offset_z;
+      
+      // Apply gyroscope calibration
+      gx -= gyro_offset_x;
+      gy -= gyro_offset_y;
+      gz -= gyro_offset_z;
+      
+      // Apply magnetometer calibration
+      mx = (mx - mag_offset_x) * mag_scale_x;
+      my = (my - mag_offset_y) * mag_scale_y;
+      mz = (mz - mag_offset_z) * mag_scale_z;
+      
+      // Update sensor fusion filter
+      filter.update(gx, gy, gz, ax, ay, az, mx, my, mz);
+      
+      // Get orientation angles
+      float roll = filter.getRoll();
+      float pitch = filter.getPitch();
+      float yaw = filter.getYaw();
+      
+      // Output format: Yaw Pitch Roll
+      Serial.print(yaw);
+      Serial.print(" ");
+      Serial.print(pitch);
+      Serial.print(" ");
+      Serial.println(roll);
+    }
+    
+    delay(50);  // 20Hz update rate
+  }
+}
+
+// ==========================================
+// CALIBRATION FUNCTIONS
+// ==========================================
+
+void showCalibrationMenu() {
+  Serial.println("\n=== IMU CALIBRATION MENU ===");
+  Serial.println("1. Calibrate Gyroscope (device on flat surface)");
+  Serial.println("2. Calibrate Accelerometer (device on flat surface)");
+  Serial.println("3. Calibrate Magnetometer (rotate in figure-8)");
+  Serial.println("4. Calibrate All Sensors [RECOMMENDED]");
+  Serial.println("5. Skip Calibration");
+  Serial.println("\nEnter choice (1-5):");
+}
+
+void startDataStream() {
+  Serial.println("\n=== CALIBRATION COMPLETE ===");
+  Serial.println("\n*** SAVE THESE VALUES FOR FUTURE USE: ***");
+  Serial.println("\n// Gyroscope Offsets:");
+  Serial.print("float gyro_offset_x = "); Serial.print(gyro_offset_x, 2); Serial.println(";");
+  Serial.print("float gyro_offset_y = "); Serial.print(gyro_offset_y, 2); Serial.println(";");
+  Serial.print("float gyro_offset_z = "); Serial.print(gyro_offset_z, 2); Serial.println(";");
+  
+  Serial.println("\n// Accelerometer Offsets:");
+  Serial.print("float accel_offset_x = "); Serial.print(accel_offset_x, 3); Serial.println(";");
+  Serial.print("float accel_offset_y = "); Serial.print(accel_offset_y, 3); Serial.println(";");
+  Serial.print("float accel_offset_z = "); Serial.print(accel_offset_z, 3); Serial.println(";");
+  
+  Serial.println("\n// Magnetometer Offsets:");
+  Serial.print("float mag_offset_x = "); Serial.print(mag_offset_x, 2); Serial.println(";");
+  Serial.print("float mag_offset_y = "); Serial.print(mag_offset_y, 2); Serial.println(";");
+  Serial.print("float mag_offset_z = "); Serial.print(mag_offset_z, 2); Serial.println(";");
+  
+  Serial.println("\n// Magnetometer Scales:");
+  Serial.print("float mag_scale_x = "); Serial.print(mag_scale_x, 2); Serial.println(";");
+  Serial.print("float mag_scale_y = "); Serial.print(mag_scale_y, 2); Serial.println(";");
+  Serial.print("float mag_scale_z = "); Serial.print(mag_scale_z, 2); Serial.println(";");
+  
+  Serial.println("\n*** Copy these values to the top of your code ***");
+  Serial.println("*** Then set skipCalibration = true ***\n");
+  
+  Serial.println("=== Starting Orientation Data Stream ===");
+  Serial.println("Format: Yaw Pitch Roll\n");
+  delay(2000);
+}
+
+void calibrateGyroscope() {
+  Serial.println("\n--- GYROSCOPE CALIBRATION ---");
+  Serial.println("Place device on FLAT, STABLE surface");
+  Serial.println("Do NOT move the device!");
+  Serial.println("Starting in 3 seconds...");
+  delay(3000);
+  
+  float gx_sum = 0, gy_sum = 0, gz_sum = 0;
+  
+  Serial.print("Collecting samples");
+  for (int i = 0; i < CALIBRATION_SAMPLES; i++) {
+    float gx, gy, gz;
+    
+    while (!IMU.gyroscopeAvailable());
+    IMU.readGyroscope(gx, gy, gz);
+    
+    gx_sum += gx;
+    gy_sum += gy;
+    gz_sum += gz;
+    
+    if (i % 50 == 0) Serial.print(".");
+    delay(10);
+  }
+  Serial.println();
+  
+  gyro_offset_x = gx_sum / CALIBRATION_SAMPLES;
+  gyro_offset_y = gy_sum / CALIBRATION_SAMPLES;
+  gyro_offset_z = gz_sum / CALIBRATION_SAMPLES;
+  
+  Serial.println("✓ Gyroscope calibration complete!");
+}
+
+void calibrateAccelerometer() {
+  Serial.println("\n--- ACCELEROMETER CALIBRATION ---");
+  Serial.println("Place device FLAT with Z-axis pointing UP");
+  Serial.println("Do NOT move the device!");
+  Serial.println("Starting in 3 seconds...");
+  delay(3000);
+  
+  float ax_sum = 0, ay_sum = 0, az_sum = 0;
+  
+  Serial.print("Collecting samples");
+  for (int i = 0; i < CALIBRATION_SAMPLES; i++) {
+    float ax, ay, az;
+    
+    while (!IMU.accelerationAvailable());
+    IMU.readAcceleration(ax, ay, az);
+    
+    ax_sum += ax;
+    ay_sum += ay;
+    az_sum += az;
+    
+    if (i % 50 == 0) Serial.print(".");
+    delay(10);
+  }
+  Serial.println();
+  
+  accel_offset_x = ax_sum / CALIBRATION_SAMPLES;
+  accel_offset_y = ay_sum / CALIBRATION_SAMPLES;
+  accel_offset_z = (az_sum / CALIBRATION_SAMPLES) - 1.0;  // Subtract 1g
+  
+  Serial.println("✓ Accelerometer calibration complete!");
+}
+
+void calibrateMagnetometer() {
+  Serial.println("\n--- MAGNETOMETER CALIBRATION ---");
+  Serial.println("Rotate device in FIGURE-8 pattern for 15 seconds");
+  Serial.println("Cover ALL orientations (roll, pitch, yaw)");
+  Serial.println("Stay away from metal objects!");
+  Serial.println("Starting in 3 seconds...");
+  delay(3000);
+  
+  float mx_min = 1000, mx_max = -1000;
+  float my_min = 1000, my_max = -1000;
+  float mz_min = 1000, mz_max = -1000;
+  
+  Serial.println("Rotate NOW!");
+  unsigned long start_time = millis();
+  int last_second = 0;
+  
+  while (millis() - start_time < 15000) {
+    if (IMU.magneticFieldAvailable()) {
+      float mx, my, mz;
+      IMU.readMagneticField(mx, my, mz);
+      
+      // Track min/max
+      if (mx < mx_min) mx_min = mx;
+      if (mx > mx_max) mx_max = mx;
+      if (my < my_min) my_min = my;
+      if (my > my_max) my_max = my;
+      if (mz < mz_min) mz_min = mz;
+      if (mz > mz_max) mz_max = mz;
+      
+      // Progress indicator
+      int current_second = (millis() - start_time) / 1000;
+      if (current_second != last_second) {
+        Serial.print(".");
+        last_second = current_second;
+      }
+    }
+    delay(10);
+  }
+  Serial.println();
+  
+  // Calculate hard iron offsets
+  mag_offset_x = (mx_max + mx_min) / 2.0;
+  mag_offset_y = (my_max + my_min) / 2.0;
+  mag_offset_z = (mz_max + mz_min) / 2.0;
+  
+  // Calculate soft iron scale factors
+  float avg_delta = ((mx_max - mx_min) + (my_max - my_min) + (mz_max - mz_min)) / 3.0;
+  mag_scale_x = avg_delta / (mx_max - mx_min);
+  mag_scale_y = avg_delta / (my_max - my_min);
+  mag_scale_z = avg_delta / (mz_max - mz_min);
+  
+  Serial.println("✓ Magnetometer calibration complete!");
+}
